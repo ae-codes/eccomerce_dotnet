@@ -1,40 +1,85 @@
 ﻿using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
+using System;
+using System.Collections.Generic;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using System.Threading.Tasks;
+using ecommerce_dotnet_api.Interfaces;
+using ecommerce_dotnet_api.Helpers;
 
 namespace ecommerce_dotnet_api.Service
 {
     public class AuthService : IAuthService
     {
-        private readonly UserManager<IdentityUser> _um;
-        private readonly IConfiguration _cfg;
-        public AuthService(UserManager<IdentityUser> um, IConfiguration cfg) { _um = um; _cfg = cfg; }
+        private readonly UserManager<IdentityUser> _userManager;
+        private readonly JwtSettings _jwtSettings;
 
-        public async Task<(bool success, string token, object? errors)> RegisterAsync(string email, string password)
+        public AuthService(UserManager<IdentityUser> userManager, JwtSettings jwtSettings)
         {
-            var user = new IdentityUser { UserName = email, Email = email };
-            var res = await _um.CreateAsync(user, password);
-            if (!res.Succeeded) return (false, string.Empty, res.Errors.Select(e => e.Description));
-            var token = GenerateToken(user);
+            _userManager = userManager;
+            _jwtSettings = jwtSettings;
+        }
+
+        public async Task<(bool success, string? token, List<string>? errors)> RegisterAsync(string email, string password)
+        {
+            var existing = await _userManager.FindByEmailAsync(email);
+            if (existing != null)
+            {
+                return (false, null, new List<string> { "Email already exists" });
+            }
+
+            var user = new IdentityUser { Email = email, UserName = email };
+            var result = await _userManager.CreateAsync(user, password);
+
+            if (!result.Succeeded)
+            {
+                var errs = new List<string>();
+                foreach (var err in result.Errors)
+                    errs.Add(err.Description);
+
+                return (false, null, errs);
+            }
+
+            string token = GenerateToken(user);
             return (true, token, null);
         }
 
-        public async Task<(bool success, string token)> LoginAsync(string email, string password)
+        public async Task<(bool success, string? token, List<string>? errors)> LoginAsync(string email, string password)
         {
-            var user = await _um.FindByEmailAsync(email); if (user == null) return (false, string.Empty);
-            var ok = await _um.CheckPasswordAsync(user, password); if (!ok) return (false, string.Empty);
-            return (true, GenerateToken(user));
+            var user = await _userManager.FindByEmailAsync(email);
+            if (user == null)
+                return (false, null, new List<string> { "Invalid email or password" });
+
+            if (!await _userManager.CheckPasswordAsync(user, password))
+                return (false, null, new List<string> { "Invalid email or password" });
+
+            string token = GenerateToken(user);
+            return (true, token, null);
         }
 
         private string GenerateToken(IdentityUser user)
         {
-            var jwt = _cfg.GetSection("JwtSettings");
-            var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt["Key"]));
+            var claims = new List<Claim>
+            {
+                new Claim(ClaimTypes.NameIdentifier, user.Id),
+                new Claim(ClaimTypes.Email, user.Email),
+                new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
+            };
+
+            var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_jwtSettings.Key));
             var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-            var claims = new[] { new Claim(JwtRegisteredClaimNames.Sub, user.UserName ?? ""), new Claim(ClaimTypes.NameIdentifier, user.Id) };
-            var token = new JwtSecurityToken(jwt["Issuer"], jwt["Audience"], claims, expires: DateTime.UtcNow.AddMinutes(double.Parse(jwt["ExpiresMinutes"])), signingCredentials: creds);
+
+            var token = new JwtSecurityToken(
+                issuer: _jwtSettings.Issuer,
+                audience: _jwtSettings.Audience,
+                expires: DateTime.UtcNow.AddMinutes(_jwtSettings.DurationInMinutes),
+                claims: claims,
+                signingCredentials: creds
+            );
+
             return new JwtSecurityTokenHandler().WriteToken(token);
         }
     }

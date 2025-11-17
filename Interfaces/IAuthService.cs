@@ -1,5 +1,11 @@
-﻿public interface IAuthService
+﻿using System.Collections.Generic;
+using System.Threading.Tasks;
+
+namespace ecommerce_dotnet_api.Interfaces
 {
-    Task<(bool success, string token, object? errors)> RegisterAsync(string email, string password);
-    Task<(bool success, string token)> LoginAsync(string email, string password);
+    public interface IAuthService
+    {
+        Task<(bool success, string? token, List<string>? errors)> RegisterAsync(string email, string password);
+        Task<(bool success, string? token, List<string>? errors)> LoginAsync(string email, string password);
+    }
 }
